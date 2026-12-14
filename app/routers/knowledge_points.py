@@ -5,8 +5,9 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from ..auth import require_learner, require_user, verify_csrf
 from ..db import get_conn
-from ..services import knowledge_point_service
-from ..web import add_flash, form_text, form_text_list, render  # noqa: F401
+from ..errors import AppError, ValidationError
+from ..services import knowledge_graph_service, knowledge_point_service
+from ..web import add_flash, form_text, form_text_list, render
 
 router = APIRouter()
 
@@ -148,3 +149,58 @@ async def apply_suggestions(
         "success",
     )
     return RedirectResponse(f"/conversations/{conversation_id}", status_code=303)
+
+
+@router.get("/knowledge-graph")
+def knowledge_graph(
+    request: Request,
+    course_id: int | None = None,
+    point_id: int | None = None,
+    user=Depends(require_user),
+    conn=Depends(get_conn),
+):
+    _require_student(user)
+    data = knowledge_graph_service.graph(conn, user, course_id, point_id)
+    return render(request, "courses/knowledge_graph.html", **data)
+
+
+@router.post("/knowledge-graph/{course_id}/edges")
+async def create_prerequisite(
+    course_id: int, request: Request, user=Depends(require_user), conn=Depends(get_conn)
+):
+    _require_student(user)
+    form = await request.form()
+    verify_csrf(request, form_text(form, "csrf_token"))
+    from_point = _to_int(form_text(form, "from_point_id"))
+    to_point = _to_int(form_text(form, "to_point_id"))
+    location = f"/knowledge-graph?course_id={course_id}"
+    try:
+        if not from_point or not to_point:
+            raise ValidationError("请选择先修知识点和后继知识点")
+        knowledge_graph_service.add_edge(conn, user, course_id, from_point, to_point)
+    except AppError as exc:
+        add_flash(request, exc.message, "error")
+    else:
+        add_flash(request, "先修关系已添加", "success")
+        location += f"&point_id={to_point}"
+    return RedirectResponse(location, status_code=303)
+
+
+@router.post("/knowledge-graph/{course_id}/edges/{edge_id}/delete")
+async def delete_prerequisite(
+    course_id: int,
+    edge_id: int,
+    request: Request,
+    user=Depends(require_user),
+    conn=Depends(get_conn),
+):
+    _require_student(user)
+    form = await request.form()
+    verify_csrf(request, form_text(form, "csrf_token"))
+    try:
+        knowledge_graph_service.delete_edge(conn, user, course_id, edge_id)
+    except AppError as exc:
+        add_flash(request, exc.message, "error")
+    else:
+        add_flash(request, "先修关系已删除", "success")
+    return RedirectResponse(f"/knowledge-graph?course_id={course_id}", status_code=303)

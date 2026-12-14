@@ -5,7 +5,7 @@
 
 - conversation：两个知识点关联到同一段（本人可读的）会话；
 - tag：两个知识点所在会话共用同一个标签；
-- prereq：两个知识点的标签在知识先修图里有一条先修边。
+- prereq：两个知识点在课程先修图里直接相连。
 
 可见性沿用现有规则：课程要可读（成员或群组共享），会话只统计
 ``app.can_read_conversation`` 放行的那些，所以看不到别人私有会话
@@ -82,19 +82,16 @@ def course_nebula(conn, course_id: int, user: dict) -> dict:
             conv_tags[row["conversation_id"]].append(row["id"])
             tags[row["id"]] = {"id": row["id"], "name": row["name"], "color": row["color"]}
 
-    prereq_pairs: list[tuple[int, int]] = []
-    if tags:
-        prereq_pairs = [
-            (row["from_tag_id"], row["to_tag_id"])
-            for row in conn.execute(
-                """
-                SELECT from_tag_id, to_tag_id
-                  FROM app.tag_edges
-                 WHERE from_tag_id = ANY(%(ids)s) AND to_tag_id = ANY(%(ids)s)
-                """,
-                {"ids": list(tags)},
-            ).fetchall()
-        ]
+    prereq_edges = conn.execute(
+        """
+        SELECT from_point_id, to_point_id
+        FROM app.knowledge_point_edges
+        WHERE course_id = %s
+        ORDER BY from_point_id, to_point_id
+        LIMIT %s
+        """,
+        (course_id, MAX_EDGES),
+    ).fetchall()
 
     point_convs: dict[int, list[dict]] = defaultdict(list)
     for row in links:
@@ -134,7 +131,7 @@ def course_nebula(conn, course_id: int, user: dict) -> dict:
         "edges": {
             "conversation": _shared_edges(nodes, lambda n: [c["id"] for c in n["conversations"]]),
             "tag": _shared_edges(nodes, lambda n: n["tags"]),
-            "prereq": _prereq_edges(nodes, prereq_pairs),
+            "prereq": [[edge["from_point_id"], edge["to_point_id"], 1] for edge in prereq_edges],
         },
         "summary": {
             "count": len(nodes),
@@ -172,23 +169,6 @@ def _shared_edges(nodes: list[dict], keys) -> list[list[int]]:
     for members in by_key.values():
         for a, b in combinations(sorted(members), 2):
             weights[(a, b)] += 1
-    return _top(weights)
-
-
-def _prereq_edges(nodes: list[dict], pairs: list[tuple[int, int]]) -> list[list[int]]:
-    """标签 a→b 有先修边时，带 a 的知识点和带 b 的知识点相连。"""
-    if not pairs:
-        return []
-    by_tag: dict[int, set[int]] = defaultdict(set)
-    for node in nodes:
-        for tag_id in node["tags"]:
-            by_tag[tag_id].add(node["id"])
-    weights: Counter[tuple[int, int]] = Counter()
-    for from_tag, to_tag in pairs:
-        for a in by_tag.get(from_tag, ()):
-            for b in by_tag.get(to_tag, ()):
-                if a != b:
-                    weights[(min(a, b), max(a, b))] += 1
     return _top(weights)
 
 

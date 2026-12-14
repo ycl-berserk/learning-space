@@ -35,11 +35,11 @@ from app.services import (
     export_service,
     group_service,
     import_service,
+    knowledge_graph_service,
     observability_service,
     review_service,
     search_service,
     stats_service,
-    tag_graph_service,
     text2sql_eval_service,
     text2sql_service,
     token_service,
@@ -111,7 +111,7 @@ def _snapshot(conn) -> dict[str, int]:
             "users", "courses", "course_members", "sources", "conversations",
             "messages", "tags", "conversation_tags", "annotations",
             "review_items", "review_logs", "import_batches", "text2sql_log",
-            "api_tokens", "tag_edges", "audit_log",
+            "api_tokens", "knowledge_point_edges", "audit_log",
             "knowledge_mastery", "quiz_attempts", "knowledge_points",
             "conversation_knowledge_points", "study_groups", "group_members",
             "group_courses", "group_conversations", "group_knowledge_points",
@@ -138,13 +138,13 @@ def build_checks(conn, t2s_conn, report: Report) -> dict:
             conn,
             "SELECT count(*) AS n FROM pg_views WHERE schemaname = 't2s'",
         )
-        _ok(tables == 31, f"app 表数量应为 31，实际 {tables}")
-        _ok(views == 25, f"t2s 视图数量应为 25，实际 {views}")
+        _ok(tables == 32, f"app 表数量应为 32，实际 {tables}")
+        _ok(views == 27, f"t2s 视图数量应为 27，实际 {views}")
         return (
-            "31 张表（含群组共享与讨论、知识点与课程资料）、"
-            "25 个权限视图"
+            "32 张表（含群组共享与讨论、知识点与课程资料）、"
+            "27 个权限视图"
         )
-    report.run("schema.tables", "Schema：31 张表与 25 个 t2s 视图", schema_tables)
+    report.run("schema.tables", "Schema：32 张表与 27 个 t2s 视图", schema_tables)
 
     def schema_constraints():
         constraints = {
@@ -166,8 +166,8 @@ def build_checks(conn, t2s_conn, report: Report) -> dict:
             "api_tokens_hash_unique",
             "api_tokens_name_check",
             "messages_sender_check",
-            "tag_edges_pair_unique",
-            "tag_edges_no_self",
+            "knowledge_point_edges_pair_unique",
+            "knowledge_point_edges_no_self",
             "audit_log_table_check",
             "audit_log_action_check",
             "audit_log_row_pk_check",
@@ -193,7 +193,7 @@ def build_checks(conn, t2s_conn, report: Report) -> dict:
             "conversations_title_trgm",
             "review_items_queue_idx",
             "api_tokens_user_idx",
-            "tag_edges_to_idx",
+            "knowledge_point_edges_to_idx",
             "audit_log_occurred_idx",
             "conversations_course_mode_idx",
             "knowledge_mastery_course_idx",
@@ -216,7 +216,7 @@ def build_checks(conn, t2s_conn, report: Report) -> dict:
             "trg_annotations_access",
             "trg_review_items_access",
             "trg_annotations_updated_at",
-            "trg_tag_edges_access",
+            "trg_knowledge_point_edges_dag",
             "trg_courses_audit",
             "trg_course_members_audit",
             "trg_users_audit",
@@ -270,7 +270,7 @@ def build_checks(conn, t2s_conn, report: Report) -> dict:
         expected = {
             "users": 3, "courses": 5, "course_members": 7, "sources": 4,
             "conversations": 30, "messages": 420, "tags": 59,
-            "annotations": 66, "review_items": 39, "tag_edges": 32,
+            "annotations": 66, "review_items": 39, "knowledge_point_edges": 32,
         }
         actual = {table: _count(conn, f"SELECT count(*) AS n FROM app.{table}")
                   for table in expected}
@@ -984,31 +984,41 @@ def build_checks(conn, t2s_conn, report: Report) -> dict:
         return "新标签幂等创建、摘要唯一更新、viewer 越权被拒"
     report.run("ai.organize", "整理建议：标签幂等写入、摘要更新与越权拦截", ai_organize_apply)
 
-    def tag_prerequisites():
-        data = tag_graph_service.graph(conn, alice["id"])
-        _ok(data["edge_count"] == 32, f"先修关系应为 32 条，实际 {data['edge_count']}")
-        _ok(len(data["components"]) == 6, f"先修图应分为 6 个课程分组，实际 {len(data['components'])}")
-        tags = {tag["name"]: tag["id"] for tag in data["tags"]}
-        detail = tag_graph_service.tag_detail(conn, alice["id"], tags["Dijkstra"])
-        pairs = [(item["name"], item["depth"]) for item in detail["prerequisites"]]
-        _ok(pairs[:2] == [("最短路径", 1), ("图", 2)], f"Dijkstra 递归先修链异常：{pairs}")
+    def knowledge_prerequisites():
+        overview = knowledge_graph_service.graph(conn, alice_ctx, None, None)
+        by_course = {
+            course["code"]: knowledge_graph_service.graph(conn, alice_ctx, course["id"], None)
+            for course in overview["courses"]
+        }
+        _ok(len(by_course) == 5, "先修图应按 5 门课程分组")
+        _ok(sum(len(graph["edges"]) for graph in by_course.values()) == 32, "应有 32 条先修边")
+        graph = by_course["DS"]
+        course_id = graph["course"]["id"]
+        points = {point["name"]: point["id"] for point in graph["points"]}
 
+        def dijkstra_prerequisites():
+            detail = knowledge_graph_service.graph(
+                conn, alice_ctx, course_id, points["Dijkstra"]
+            )["selected"]
+            return [(item["name"], item["depth"]) for item in detail["prerequisites"]]
+
+        _ok(dijkstra_prerequisites()[:2] == [("最短路径", 1), ("图", 2)], "Dijkstra 先修链异常")
         try:
-            tag_graph_service.add_edge(conn, alice["id"], tags["Dijkstra"], tags["图"])
+            knowledge_graph_service.add_edge(
+                conn, alice_ctx, course_id, points["Dijkstra"], points["图"]
+            )
         except ValidationError:
             pass
         else:
             raise AssertionError("形成环的先修关系未被拒绝")
 
-        edge_id = tag_graph_service.add_edge(conn, alice["id"], tags["BFS"], tags["Dijkstra"])
-        detail = tag_graph_service.tag_detail(conn, alice["id"], tags["Dijkstra"])
-        _ok(
-            ("BFS", 1) in [(item["name"], item["depth"]) for item in detail["prerequisites"]],
-            "新增先修关系后递归闭包未包含 BFS",
+        edge_id = knowledge_graph_service.add_edge(
+            conn, alice_ctx, course_id, points["BFS"], points["Dijkstra"]
         )
-        tag_graph_service.delete_edge(conn, alice["id"], edge_id)
-        return "6 个课程分组、32 条边；递归闭包距离正确，环被拒绝"
-    report.run("graph.prerequisites", "知识先修图：递归闭包、分组与环检测", tag_prerequisites)
+        _ok(("BFS", 1) in dijkstra_prerequisites(), "新增先修关系后递归闭包未包含 BFS")
+        knowledge_graph_service.delete_edge(conn, alice_ctx, course_id, edge_id)
+        return "5 门课程、32 条知识点先修边；递归闭包距离正确，环被拒绝"
+    report.run("graph.prerequisites", "知识先修图：递归闭包、分组与环检测", knowledge_prerequisites)
 
     def group_sharing():
         # 群组：建群自动成为组长，共享课程后组员才可读该课程的会话

@@ -52,40 +52,50 @@ SAMPLE_FILES = [
     "chatgpt_ds.json",
 ]
 
-DEMO_TAG_EDGES = [
-    ("SQL", "索引"),
-    ("索引", "B+树"),
-    ("索引", "查询执行"),
-    ("事务", "隔离级别"),
-    ("隔离级别", "并发"),
-    ("并发", "锁"),
-    ("范式", "函数依赖"),
-    ("视图", "权限"),
-    ("进程", "线程"),
-    ("调度", "FCFS"),
-    ("同步", "死锁"),
-    ("虚拟内存", "分页"),
-    ("分页", "页面置换"),
-    ("页面置换", "LRU"),
-    ("文件系统", "inode"),
-    ("TCP", "握手"),
-    ("TCP", "拥塞控制"),
-    ("IP", "子网"),
-    ("HTTPS", "TLS"),
-    ("过拟合", "正则化"),
-    ("评估", "交叉验证"),
-    ("梯度下降", "优化"),
-    ("逻辑回归", "分类"),
-    ("决策树", "集成学习"),
-    ("评价指标", "不平衡"),
-    ("二叉树", "遍历"),
-    ("二叉树", "平衡树"),
-    ("平衡树", "AVL"),
-    ("图", "BFS"),
-    ("图", "最短路径"),
-    ("最短路径", "Dijkstra"),
-    ("排序", "分治"),
-]
+DEMO_KNOWLEDGE_POINT_EDGES = {
+    "DB": [
+        ("SQL", "索引"),
+        ("索引", "B+树"),
+        ("索引", "查询执行"),
+        ("事务", "隔离级别"),
+        ("隔离级别", "并发"),
+        ("并发", "锁"),
+        ("范式", "函数依赖"),
+        ("视图", "权限"),
+    ],
+    "OS": [
+        ("进程", "线程"),
+        ("调度", "FCFS"),
+        ("同步", "死锁"),
+        ("虚拟内存", "分页"),
+        ("分页", "页面置换"),
+        ("页面置换", "LRU"),
+        ("文件系统", "inode"),
+    ],
+    "NET": [
+        ("TCP", "握手"),
+        ("TCP", "拥塞控制"),
+        ("IP", "子网"),
+        ("HTTPS", "TLS"),
+    ],
+    "ML": [
+        ("过拟合", "正则化"),
+        ("评估", "交叉验证"),
+        ("梯度下降", "优化"),
+        ("逻辑回归", "分类"),
+        ("决策树", "集成学习"),
+        ("评价指标", "不平衡"),
+    ],
+    "DS": [
+        ("二叉树", "遍历"),
+        ("二叉树", "平衡树"),
+        ("平衡树", "AVL"),
+        ("图", "BFS"),
+        ("图", "最短路径"),
+        ("最短路径", "Dijkstra"),
+        ("排序", "分治"),
+    ],
+}
 
 
 def seed_knowledge_points(conn) -> int:
@@ -158,22 +168,35 @@ def seed_mastery(conn, user_id: int) -> int:
     return count
 
 
-def seed_tag_edges(conn, user_id: int) -> int:
-    names = {name for pair in DEMO_TAG_EDGES for name in pair}
-    rows = conn.execute(
-        "SELECT id, name FROM app.tags WHERE owner_id = %s AND name = ANY(%s)",
-        (user_id, sorted(names)),
-    ).fetchall()
-    tag_ids = {row["name"]: row["id"] for row in rows}
-    missing = names - set(tag_ids)
-    if missing:
-        raise SystemExit(f"标签缺失，无法建立先修图: {sorted(missing)}")
-    for from_name, to_name in DEMO_TAG_EDGES:
+def seed_knowledge_point_edges(conn, course_by_code: dict[str, int], user_id: int) -> int:
+    count = 0
+    for code, edges in DEMO_KNOWLEDGE_POINT_EDGES.items():
+        course_id = course_by_code[code]
+        names = sorted({name for edge in edges for name in edge})
         conn.execute(
-            "INSERT INTO app.tag_edges (from_tag_id, to_tag_id) VALUES (%s, %s)",
-            (tag_ids[from_name], tag_ids[to_name]),
+            """
+            INSERT INTO app.knowledge_points (course_id, name, created_by)
+            SELECT %s, name, %s FROM unnest(%s::text[]) AS name
+            ON CONFLICT DO NOTHING
+            """,
+            (course_id, user_id, names),
         )
-    return len(DEMO_TAG_EDGES)
+        rows = conn.execute(
+            "SELECT id, lower(btrim(name)) AS name FROM app.knowledge_points WHERE course_id = %s",
+            (course_id,),
+        ).fetchall()
+        point_ids = {row["name"]: row["id"] for row in rows}
+        for from_name, to_name in edges:
+            conn.execute(
+                """
+                INSERT INTO app.knowledge_point_edges (course_id, from_point_id, to_point_id)
+                VALUES (%s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (course_id, point_ids[from_name.lower()], point_ids[to_name.lower()]),
+            )
+            count += 1
+    return count
 
 
 def seed_annotations(conn, user_ids: dict[str, int]) -> tuple[int, int]:
@@ -437,8 +460,8 @@ def main() -> int:
         mastery_count = seed_mastery(conn, user_ids["alice"])
         print(f"seeded knowledge mastery: {mastery_count}")
 
-        edge_count = seed_tag_edges(conn, user_ids["alice"])
-        print(f"seeded tag prerequisites: {edge_count}")
+        edge_count = seed_knowledge_point_edges(conn, course_by_code, user_ids["alice"])
+        print(f"seeded knowledge point prerequisites: {edge_count}")
 
         unclassified = conn.execute(
             """

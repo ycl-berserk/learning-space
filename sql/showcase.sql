@@ -355,27 +355,29 @@ SELECT status, count(*) AS n,
 -- ---------------------------------------------------------------------------
 -- 21. 知识先修闭包：递归 CTE + 最短深度
 -- ---------------------------------------------------------------------------
-WITH RECURSIVE mine AS (
-    SELECT id FROM app.tags
-     WHERE owner_id = (SELECT id FROM app.users WHERE username = 'alice')
+WITH RECURSIVE visible_edges AS (
+    SELECT e.*
+      FROM app.knowledge_point_edges e
+     WHERE app.can_read_course(e.course_id, (SELECT id FROM app.users WHERE username = 'alice'))
 ), walk AS (
-    SELECT t.id AS tag_id, t.id AS prereq_id, 0 AS depth, ARRAY[t.id] AS path
-      FROM app.tags t JOIN mine ON mine.id = t.id
-    UNION ALL
-    SELECT w.tag_id, e.from_tag_id, w.depth + 1, w.path || e.from_tag_id
+    SELECT course_id, to_point_id AS point_id, from_point_id AS prerequisite_id, 1 AS depth
+      FROM visible_edges
+    UNION
+    SELECT w.course_id, w.point_id, e.from_point_id, w.depth + 1
       FROM walk w
-      JOIN app.tag_edges e ON e.to_tag_id = w.prereq_id
-     WHERE NOT e.from_tag_id = ANY (w.path)
+      JOIN visible_edges e ON e.course_id = w.course_id AND e.to_point_id = w.prerequisite_id
 ), best AS (
-    SELECT DISTINCT ON (tag_id, prereq_id) tag_id, prereq_id, depth
-      FROM walk WHERE depth >= 2
-     ORDER BY tag_id, prereq_id, depth
+    SELECT course_id, point_id, prerequisite_id, min(depth) AS depth
+      FROM walk
+     GROUP BY course_id, point_id, prerequisite_id
 )
-SELECT rt.name AS tag, pt.name AS prerequisite, b.depth
+SELECT c.code AS course, rt.name AS knowledge_point, pt.name AS prerequisite, b.depth
   FROM best b
-  JOIN app.tags rt ON rt.id = b.tag_id
-  JOIN app.tags pt ON pt.id = b.prereq_id
- ORDER BY rt.name, b.depth;
+  JOIN app.courses c ON c.id = b.course_id
+  JOIN app.knowledge_points rt ON rt.id = b.point_id
+  JOIN app.knowledge_points pt ON pt.id = b.prerequisite_id
+ WHERE b.depth >= 2
+ ORDER BY c.code, rt.name, b.depth, pt.name;
 
 -- ---------------------------------------------------------------------------
 -- 22. 审计元数据：谁、何时、对哪张表的哪条记录、改了哪些列

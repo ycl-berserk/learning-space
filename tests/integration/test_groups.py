@@ -216,10 +216,20 @@ def test_private_annotations_are_hidden_from_other_members(conn, base):
 def test_group_page_renders(client, conn, base):
     _login(client)
     alice = _student(base, "alice")
-    group_service.create_group(conn, alice, "渲染组", "描述")
+    group_id = group_service.create_group(conn, alice, "渲染组", "描述")
     response = client.get("/groups")
     assert response.status_code == 200
     assert "渲染组" in response.text
+
+    # Web 进程以 ls_app 连接。管理员测试连接会掩盖视图缺少授权的回归。
+    conn.execute("SET ROLE ls_app")
+    try:
+        detail = client.get(f"/groups/{group_id}")
+    finally:
+        conn.execute("RESET ROLE")
+    assert detail.status_code == 200
+    assert "组内掌握度" in detail.text
+    assert "还没有共享课程" in detail.text
 
 
 # ---------------------------------------------------------------------------

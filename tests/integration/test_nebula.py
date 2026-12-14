@@ -64,19 +64,6 @@ def _conversation(conn, base, title: str, course: str) -> int:
     ).fetchone()["id"]
 
 
-def _tag(conn, owner_id: int, name: str, conversation_id: int) -> int:
-    tag_id = conn.execute(
-        "INSERT INTO app.tags (owner_id, name) VALUES (%s, %s) RETURNING id",
-        (owner_id, name),
-    ).fetchone()["id"]
-    conn.execute(
-        "INSERT INTO app.conversation_tags (conversation_id, tag_id, created_by) "
-        "VALUES (%s, %s, %s)",
-        (conversation_id, tag_id, owner_id),
-    )
-    return tag_id
-
-
 def _mastery(conn, user_id: int, course_id: int, point_id: int, score: int) -> None:
     conn.execute(
         "INSERT INTO app.knowledge_mastery (user_id, course_id, knowledge_point_id, score) "
@@ -126,7 +113,6 @@ def test_nodes_carry_own_mastery_and_conversation_edges(conn, base):
 def test_tag_and_prereq_edges(conn, base):
     alice = _student(base, "alice")
     course_id = base["courses"]["DB"]
-    owner = base["users"]["alice"]
     transaction = base["knowledge_point"]
 
     lock_conv = _conversation(conn, base, "两阶段锁", "DB")
@@ -136,17 +122,15 @@ def test_tag_and_prereq_edges(conn, base):
     conn.execute(
         "INSERT INTO app.conversation_tags (conversation_id, tag_id, created_by) "
         "VALUES (%s, %s, %s)",
-        (lock_conv, base["tag"], owner),
+        (lock_conv, base["tag"], alice["id"]),
     )
 
-    sql_conv = _conversation(conn, base, "SQL 基础", "DB")
     select_point = _point(conn, course_id, "SELECT")
-    _link(conn, sql_conv, select_point)
-    sql_tag = _tag(conn, owner, "SQL", sql_conv)
-    # 先修图：SQL → 事务
+    # 无会话和标签的知识点也可以参加先修关系。
     conn.execute(
-        "INSERT INTO app.tag_edges (from_tag_id, to_tag_id) VALUES (%s, %s)",
-        (sql_tag, base["tag"]),
+        "INSERT INTO app.knowledge_point_edges (course_id, from_point_id, to_point_id) "
+        "VALUES (%s, %s, %s)",
+        (course_id, select_point, transaction),
     )
 
     data = nebula_service.course_nebula(conn, course_id, alice)
@@ -155,9 +139,8 @@ def test_tag_and_prereq_edges(conn, base):
     assert _edge_pairs(data, "tag") == {frozenset({transaction, lock})}
     assert _edge_pairs(data, "prereq") == {
         frozenset({select_point, transaction}),
-        frozenset({select_point, lock}),
     }
-    assert {tag["name"] for tag in data["tags"]} == {"事务", "SQL"}
+    assert {tag["name"] for tag in data["tags"]} == {"事务"}
 
 
 def test_requires_course_access(conn, base):

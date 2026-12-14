@@ -85,7 +85,7 @@
     else if (!edges.length) {
       msg = { conversation: "知识点还没有关联到同一段会话，暂时没有连线。",
               tag: "知识点所在的会话还没有共用标签，暂时没有连线。",
-              prereq: "知识先修图里还没有涉及这些标签的先修关系。" }[state.edgeMode];
+              prereq: "这门课还没有知识点先修关系。" }[state.edgeMode];
     }
     emptyEl.textContent = msg;
     emptyEl.hidden = !msg;
