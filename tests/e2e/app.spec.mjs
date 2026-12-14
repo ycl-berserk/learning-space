@@ -221,7 +221,7 @@ test("手机端布局无横向溢出且注册 manifest", async ({ browser }) => 
 });
 
 test("320px 视口下知识先修图不横向溢出", async ({ browser }) => {
-  // 先修图卡片曾经用固定 320px 最小列宽，窄屏时把整页撑宽。
+  // SVG 可以在图容器内滚动，页面本身无需横向滚动。
   const context = await browser.newContext({
     viewport: { width: 320, height: 720 },
     isMobile: true,
@@ -231,7 +231,8 @@ test("320px 视口下知识先修图不横向溢出", async ({ browser }) => {
   const errors = trackErrors(page);
   await login(page, "alice");
   await page.goto("/tags/graph");
-  await expect(page.locator(".graph-grid")).toHaveCount(1);
+  await expect(page).toHaveURL(/\/knowledge-graph$/);
+  await expect(page.locator(".graph-scroll svg")).toBeVisible();
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );

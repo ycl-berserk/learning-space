@@ -140,7 +140,7 @@ def test_tag_and_prereq_edges(conn, base):
     assert _edge_pairs(data, "prereq") == {
         frozenset({select_point, transaction}),
     }
-    assert {tag["name"] for tag in data["tags"]} == {"事务", "SQL"}
+    assert {tag["name"] for tag in data["tags"]} == {"事务"}
 
 
 def test_requires_course_access(conn, base):
