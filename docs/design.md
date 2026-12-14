@@ -47,7 +47,7 @@ Mermaid 版本见 [er.mmd](er.mmd)，便于在支持 Mermaid 的编辑器中查�
 
 ## 3. 关系模式
 
-31 张表全部位于 `app` schema（12 张基线表 + 迁移新增的 `review_logs`、`api_tokens`、`tag_edges`、`audit_log`、`user_onboarding`、`knowledge_mastery`、`quiz_attempts`、`ai_settings`、`course_materials` 等）。迁移 008 只为观测页条件安装 `pg_stat_statements` 并授权，不新增表；迁移 010 只记录新手指南的收起/重新开始状态，四步进度仍按业务表实时计算；迁移 013 增加会话分类与掌握度、答题记录；迁移 014 增加部署级 AI 供应商配置；迁移 016 增加课程教材与已保存问答资料。
+32 张表全部位于 `app` schema（12 张基线表 + 迁移新增的 `review_logs`、`api_tokens`、`tag_edges`、`audit_log`、`user_onboarding`、`knowledge_mastery`、`quiz_attempts`、`ai_settings`、`course_materials` 等）。迁移 008 只为观测页条件安装 `pg_stat_statements` 并授权，不新增表；迁移 010 只记录新手指南的收起/重新开始状态，四步进度仍按业务表实时计算；迁移 013 增加会话分类与掌握度、答题记录；迁移 014 增加部署级 AI 供应商配置；迁移 016 增加课程教材与已保存问答资料。
 
 ### 3.1 用户 `users`
 
@@ -573,11 +573,13 @@ AI 建议本身不建表：它是用户点击保存前的草稿，只存在于�
 
 ### 6.4 知识先修图
 
-标签先修关系是有向无环图（DAG）：一条边 `from → to` 表示“先掌握 from，再学 to”。实现分三层：
+`knowledge_point_edges(course_id, from_point_id, to_point_id)` 记录课程内知识点之间的先修关系。一条边 `from → to` 表示先学习前一个知识点。
 
-- **数据层**：`tag_edges` 只存两个端点与时间；同属主约束与无环约束由触发器完成。环检测使用递归 CTE：插入 `a → b` 前，从 `b` 沿现有边向前走，如果能到达 `a`，说明会成环，直接拒绝。
-- **查询层**：`t2s.v_my_tag_prerequisites` 用 `WITH RECURSIVE` 展开传递闭包，并用 `DISTINCT ON (tag_id, prerequisite_tag_id) ... ORDER BY depth` 保留最短距离；页面详情与 Text2SQL 都复用这一思路。
-- **展示层**：服务按“无入边的根 → 最长路径层号”计算每个节点的列，同层按名称排序，再用三次贝塞尔曲线连接端点。SVG 由服务端渲染，不依赖前端图库；按课程拆分卡片，避免 59 个标签挤在一张图里。390px 下卡片单列、图区域横向滚动，页面本身不横向溢出。
+- 两组复合外键保证端点都属于该课程，知识点删除时级联清理相关连边。唯一约束禁止重复边，检查约束禁止自环。
+- 写入按课程获取事务级 advisory lock。触发器从后继点递归搜索，能到达先修点时拒绝写入。
+- 页面和 `t2s.v_my_knowledge_point_prerequisites` 用递归 CTE 查询先修闭包，按最短距离展示。读权限沿用课程可见性，写权限要求课程角色为 owner 或 editor。
+- 服务按最长路径深度布置 SVG 图节点，用户可按课程切换。未连边的知识点也能查看，包括通过 `conversation_knowledge_points` 关联的可读会话。
+- 迁移 020 使用旧标签的会话归属确定课程。已移回收件箱的会话可使用保留的同名知识点关联确定原课程。只回填标签属主具备该课程编辑权限、且两个端点均可匹配既有知识点的旧边。发生环路冲突时保留历史记录并跳过该边。
 
 ### 6.5 两类对话与掌握度
 
@@ -668,7 +670,9 @@ AI 建议本身不建表：它是用户点击保存前的草稿，只存在于�
 | `v_my_import_stats` | 我的导入批次 |
 | `v_my_t2s_stats` | 我的 Text2SQL 查询历史 |
 | `v_my_tag_edges` | 我的标签之间的直接先修关系 |
-| `v_my_tag_prerequisites` | 先修传递闭包，带最短距离 `depth` |
+| `v_my_tag_prerequisites` | 历史标签先修传递闭包 |
+| `v_my_knowledge_point_edges` | 可读课程的知识点先修关系 |
+| `v_my_knowledge_point_prerequisites` | 知识点先修传递闭包，带最短距离 `depth` |
 | `v_my_theory_conversations` | 理论对话：课程、平台、消息数与标签 |
 | `v_my_quiz_conversations` | 出题对话：消息数、已答题数、平均分与最近作答时间 |
 | `v_my_knowledge_mastery` | 当前用户各课程知识点的 1–10 分掌握度 |
@@ -785,4 +789,4 @@ v1 的基线结构保存在 `sql/schema.sql`。v2 起所有结构变更以编号
 - 每个迁移在单独事务中执行，失败整体回滚且不写版本记录。
 - 初始化顺序为 `schema.sql → migrations → views.sql → roles.sql`，保证 `t2s` 视图始终基于最新结构创建。
 - 业务表仍集中在 `app` schema（31 张，含审计表、引导状态、掌握度、答题记录、AI 设置、课程资料、群组讨论与群内 AI），迁移登记表放在独立的 `meta` schema，不参与业务计数与权限视图。
-- 当前迁移：`001_add_review_logs`（复习事件流水）、`002_add_annotation_event_id`（批注客户端事件 ID）、`003_add_api_tokens`（采集令牌）、`004_add_message_embeddings`（可选向量）、`005_add_tag_edges`（知识先修关系）、`006_add_token_scopes`（令牌作用域）、`007_add_audit_log`（审计历史与通用触发器）、`008_add_observability`（观测扩展）、`009_add_fsrs_state`（FSRS 状态）、`010_user_onboarding`（新手指南状态）、`011_extend_platforms`（Codex / opencode 来源平台）、`012_enforce_course_owner`（成员级 owner 延迟约束触发器）、`013_add_knowledge_mastery_and_tutor`（会话分类、掌握度与答题记录）、`014_add_ai_settings`（部署级 AI 供应商配置）、`015_add_groups_and_knowledge_points`（群组共享、课程级知识点、掌握度换键）、`016_course_materials`（课程教材与已保存问答资料）、`017_group_discussions_and_ai`（群组讨论与群内 AI 会话）。
+- 当前迁移：`001_add_review_logs`（复习事件流水）、`002_add_annotation_event_id`（批注客户端事件 ID）、`003_add_api_tokens`（采集令牌）、`004_add_message_embeddings`（可选向量）、`005_add_tag_edges`（知识先修关系）、`006_add_token_scopes`（令牌作用域）、`007_add_audit_log`（审计历史与通用触发器）、`008_add_observability`（观测扩展）、`009_add_fsrs_state`（FSRS 状态）、`010_user_onboarding`（新手指南状态）、`011_extend_platforms`（Codex / opencode 来源平台）、`012_enforce_course_owner`（成员级 owner 延迟约束触发器）、`013_add_knowledge_mastery_and_tutor`（会话分类、掌握度与答题记录）、`014_add_ai_settings`（部署级 AI 供应商配置）、`015_add_groups_and_knowledge_points`（群组共享、课程级知识点、掌握度换键）、`016_course_materials`（课程教材与已保存问答资料）、`017_group_discussions_and_ai`（群组讨论与群内 AI 会话）、`018_fix_group_delete_cascade`（群组删除级联）、`019_add_group_mastery_views`（群组掌握度视图）、`020_add_knowledge_point_edges`（课程知识点先修关系）。

@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+
+{% block title %}知识先修图{% endblock %}
+{% block page_title %}知识先修图{% endblock %}
+{% block page_subtitle %}用有向无环图记录“先学什么，再学什么”；箭头由先修知识点指向后继知识点{% endblock %}
+
+{% block content %}
+{% if course %}
+{% set graph_url = '/knowledge-graph?course_id=' ~ course.id %}
+{% set can_edit = course.role in ['owner', 'editor'] %}
+<section class="panel">
+  <form method="get" action="/knowledge-graph" class="graph-form">
+    <label class="field">
+      <span>课程</span>
+      <select name="course_id">
+        {% for option in courses %}
+          <option value="{{ option.id }}" {% if option.id == course.id %}selected{% endif %}>{{ option.code }} · {{ option.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn btn-sm" type="submit">查看课程</button>
+  </form>
+  <div class="panel-head">
+    <h2>{{ course.name }}</h2>
+    <span class="muted">{{ points | length }} 个知识点 · {{ edges | length }} 条先修关系</span>
+  </div>
+  {% if can_edit and points | length >= 2 %}
+    <form method="post" action="/knowledge-graph/{{ course.id }}/edges" class="graph-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label class="field">
+        <span>先修知识点</span>
+        <select name="from_point_id" required>
+          <option value="">选择先修</option>
+          {% for point in points %}
+            <option value="{{ point.id }}">{{ point.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <span class="graph-arrow" aria-hidden="true">→</span>
+      <label class="field">
+        <span>后继知识点</span>
+        <select name="to_point_id" required>
+          <option value="">选择后继</option>
+          {% for point in points %}
+            <option value="{{ point.id }}" {% if selected and selected.point.id == point.id %}selected{% endif %}>{{ point.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="btn" type="submit">添加先修关系</button>
+    </form>
+  {% endif %}
+  {% if graph_layout %}
+    <div class="graph-scroll">
+      <svg class="tag-graph" viewBox="0 0 {{ graph_layout.width }} {{ graph_layout.height }}"
+           width="{{ graph_layout.width }}" height="{{ graph_layout.height }}"
+           role="img" aria-label="{{ course.name }}知识先修图">
+        <defs>
+          <marker id="arrow-{{ course.id }}" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" class="graph-arrow-head"></path>
+          </marker>
+        </defs>
+        {% for edge in graph_layout.paths %}
+          <path class="graph-edge" d="{{ edge.path }}"
+                marker-end="url(#arrow-{{ course.id }})">
+            <title>{{ edge.from_name }} → {{ edge.to_name }}</title>
+          </path>
+        {% endfor %}
+        {% for node in graph_layout.nodes %}
+          <a href="{{ graph_url }}&amp;point_id={{ node.id }}" class="graph-node-link"
+             aria-label="查看 {{ node.name }} 的先修关系">
+            <g class="graph-node{% if node.selected %} selected{% endif %}"
+               transform="translate({{ node.x }}, {{ node.y }})">
+              <rect width="{{ node.width }}" height="{{ node.height }}" rx="8"></rect>
+              <circle cx="14" cy="21" r="4" fill="#2f5d4e"></circle>
+              <text x="26" y="26">{{ node.name[:9] }}{% if node.name|length > 9 %}…{% endif %}</text>
+              <title>{{ node.name }}</title>
+            </g>
+          </a>
+        {% endfor %}
+      </svg>
+    </div>
+  {% elif points %}
+    <p class="empty">这门课还没有先修关系。</p>
+  {% else %}
+    <p class="empty">这门课还没有知识点。<a class="link" href="/courses/{{ course.id }}#knowledge-points">查看课程知识点</a></p>
+  {% endif %}
+
+  {% if isolated %}
+    <div class="graph-isolated">
+      <h3>暂无先修关系的知识点</h3>
+      <div class="chip-row">
+        {% for point in isolated %}
+          <a class="tag-pill" href="{{ graph_url }}&amp;point_id={{ point.id }}">{{ point.name }}</a>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+</section>
+{% if selected %}
+  <section class="panel">
+    <div class="panel-head">
+      <h2>
+        {{ selected.point.name }}
+      </h2>
+      <span class="muted">{{ course.name }}</span>
+    </div>
+    <div class="detail-grid">
+      <div>
+        <h3>直接先修</h3>
+        {% if selected.prerequisites %}
+          <ul class="edge-list">
+            {% for item in selected.prerequisites if item.depth == 1 %}
+              <li>
+                <a href="{{ graph_url }}&amp;point_id={{ item.id }}">{{ item.name }}</a>
+                <span class="chip">先修</span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">没有更基础的知识点，可以从这里开始。</p>
+        {% endif %}
+
+        <h3>全部先修（递归）</h3>
+        {% if selected.prerequisites %}
+          <ul class="edge-list">
+            {% for item in selected.prerequisites %}
+              <li>
+                <a href="{{ graph_url }}&amp;point_id={{ item.id }}">{{ item.name }}</a>
+                <span class="muted">距离 {{ item.depth }}</span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">暂无先修知识点。</p>
+        {% endif %}
+      </div>
+      <div>
+        <h3>掌握后可以接着学</h3>
+        {% if selected.unlocks %}
+          <ul class="edge-list">
+            {% for item in selected.unlocks %}
+              <li>
+                <a href="{{ graph_url }}&amp;point_id={{ item.id }}">{{ item.name }}</a>
+                <span class="chip">后继</span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">暂无后继知识点。</p>
+        {% endif %}
+
+        <h3>相关会话</h3>
+        {% if selected.conversations %}
+          <ul class="edge-list">
+            {% for item in selected.conversations %}
+              <li>
+                <a href="/conversations/{{ item.id }}">{{ item.title }}</a>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">这个知识点还没有关联会话。</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+{% endif %}
+
+{% if edges %}
+  <section class="panel">
+    <div class="panel-head">
+      <h2>全部先修关系</h2>
+      <span class="muted">{{ edges | length }} 条</span>
+    </div>
+    <div class="table-wrap">
+      <table class="table table-stack">
+        <thead>
+          <tr><th>先修</th><th>后继</th>{% if can_edit %}<th class="col-actions">操作</th>{% endif %}</tr>
+        </thead>
+        <tbody>
+          {% for edge in edges %}
+            <tr>
+              <td data-label="先修"><a href="{{ graph_url }}&amp;point_id={{ edge.from_point_id }}">{{ edge.from_name }}</a></td>
+              <td data-label="后继"><a href="{{ graph_url }}&amp;point_id={{ edge.to_point_id }}">{{ edge.to_name }}</a></td>
+              {% if can_edit %}
+              <td class="col-actions" data-label="操作">
+                <form method="post" action="/knowledge-graph/{{ course.id }}/edges/{{ edge.id }}/delete" class="inline-form"
+                      data-undo-submit="先修关系「{{ edge.from_name }} → {{ edge.to_name }}」已删除">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button class="btn btn-danger btn-sm" type="submit">删除</button>
+                </form>
+              </td>
+              {% endif %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+{% else %}
+  <p class="empty">暂无可查看的课程。<a class="link" href="/courses">查看课程</a></p>
+{% endif %}
+{% endblock %}

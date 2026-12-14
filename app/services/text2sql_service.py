@@ -31,8 +31,8 @@ VIEWS = (
     "v_my_sender_stats",
     "v_my_import_stats",
     "v_my_t2s_stats",
-    "v_my_tag_edges",
-    "v_my_tag_prerequisites",
+    "v_my_knowledge_point_edges",
+    "v_my_knowledge_point_prerequisites",
     "v_my_theory_conversations",
     "v_my_quiz_conversations",
     "v_my_imported_conversations",
@@ -57,8 +57,8 @@ SCHEMA_DOC = """
 - v_my_sender_stats(course_name, sender, message_count)
 - v_my_import_stats(batch_id, file_name, status, platform, summary, created_at, imported_at)
 - v_my_t2s_stats(log_id, question, status, latency_ms, row_count, created_at)
-- v_my_tag_edges(edge_id, prerequisite_tag_id, prerequisite_tag, tag_id, tag_name, created_at)
-- v_my_tag_prerequisites(tag_id, tag_name, prerequisite_tag_id, prerequisite_tag, depth)
+- v_my_knowledge_point_edges(edge_id, course_id, course_code, prerequisite_point_id, prerequisite_point, point_id, point_name, created_at)
+- v_my_knowledge_point_prerequisites(course_id, course_code, point_id, point_name, prerequisite_point_id, prerequisite_point, depth)
 - v_my_theory_conversations(conversation_id, title, course_id, course_code, course_name, source_platform, started_at, ended_at, message_count, last_message_at, tag_names, knowledge_point_names)
 - v_my_quiz_conversations(conversation_id, title, course_id, course_code, course_name, source_platform, started_at, ended_at, message_count, last_message_at, attempt_count, avg_score, last_answered_at, tag_names, knowledge_point_names)
 - v_my_imported_conversations(conversation_id, title, course_id, course_code, course_name, source_platform, started_at, ended_at, message_count, last_message_at, tag_names, knowledge_point_names)
@@ -410,9 +410,10 @@ def _mock_sql(question: str) -> tuple[str, str]:
 
     if "先修" in q or "前置" in q:
         return (
-            "SELECT tag_name, prerequisite_tag, depth FROM v_my_tag_prerequisites "
-            "ORDER BY tag_name, depth",
-            "递归列出每个标签的全部先修标签，depth 为最短先修距离。",
+            "SELECT course_code, point_name, prerequisite_point, depth "
+            "FROM v_my_knowledge_point_prerequisites "
+            "ORDER BY course_code, point_name, depth, prerequisite_point",
+            "递归列出每个知识点的全部先修知识点，depth 为最短先修距离。",
         )
     if "标签" in q:
         return (
