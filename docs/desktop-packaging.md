@@ -448,3 +448,15 @@ NSIS 38.3 MiB（SHA-256 `150002f6…f726f9a9`）、DMG 57.3 MiB（`9b03a3f9…e7
 本版合并队友 PR：知识星云把课程知识点画成星图；群组新增讨论区与全群可见的群内 AI；
 同时修复检索 NUL 参数、窄屏先修图溢出与 422 错误页。0.13.0 → 0.14.0 会执行迁移 017，
 首次启动自动备份。网页端已同步部署 v0.14.0。
+
+2026-12-14 发布 [v0.14.1](https://github.com/ycl-berserk/learning-space/releases/tag/v0.14.1)：
+NSIS 38.3 MiB（SHA-256 `56683742…98f7e744`）、DMG 58.5 MiB（`dd581a2d…5551705f`），
+体积报告与 `SHA256SUMS.txt` 一并上传。本版只统一网页端与桌面端本地空间的 Neo-Brutalism 风格，
+缓存版本升到 `ls-shell-v8`，无数据库迁移；网页端已同步部署。
+
+2026-12-14 发布 [v0.14.2](https://github.com/ycl-berserk/learning-space/releases/tag/v0.14.2)：
+NSIS 38.3 MiB（SHA-256 `616ad53b…8246e95a`）、DMG 58.5 MiB（`d11741c5…f693e40a`），
+体积报告与 `SHA256SUMS.txt` 一并上传。构建内 smoke：Windows 6.5 s、macOS 4.0 s。
+本版修复组长删除群组被 leader 保护触发器拦截（迁移 018），并把群组会话共享收紧为
+「只能分享有直接访问权的会话」；新增 11 个多用户群组集成测试。0.14.0 / 0.14.1 → 0.14.2
+会执行迁移 018，首次启动自动备份。网页端已同步部署 v0.14.2。
